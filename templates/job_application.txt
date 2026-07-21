@@ -1,0 +1,22 @@
+{applicant_name}
+{applicant_address}
+{email} | {contact_number}
+
+Date: {current_date}
+
+To: The {recipient_designation}
+{company_name}
+
+Subject: Application for the Position of {position_title}
+
+Dear Hiring Manager,
+
+{body_paragraph_intro}
+
+{body_paragraph_qualifications}
+
+I have enclosed my resume for your consideration and would welcome
+the opportunity to discuss my application in an interview.
+
+Yours sincerely,
+{applicant_name}

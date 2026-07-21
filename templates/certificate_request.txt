@@ -1,0 +1,22 @@
+{applicant_name}
+{former_designation} (Former Employee)
+Employee ID: {employee_id}
+Contact: {contact_number} | {email}
+
+Date: {current_date}
+
+To: The {recipient_designation}
+{organization_name}
+
+Subject: Request for {certificate_type}
+
+Dear Sir/Madam,
+
+{body_paragraph}
+
+I would be grateful if the certificate could be issued at your
+earliest convenience. Please let me know if any verification or
+documentation is required from my side.
+
+Yours sincerely,
+{applicant_name}

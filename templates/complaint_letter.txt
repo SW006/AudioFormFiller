@@ -1,0 +1,22 @@
+{complainant_name}
+{address}
+Consumer/Reference No: {reference_number}
+Contact: {contact_number}
+
+Date: {current_date}
+
+To: The {recipient_designation}
+{organization_name}
+{organization_address}
+
+Subject: Complaint Regarding {complaint_subject}
+
+Dear Sir/Madam,
+
+{body_paragraph}
+
+I request you to kindly look into this matter urgently and resolve
+it at the earliest. I look forward to your prompt response.
+
+Yours faithfully,
+{complainant_name}

@@ -1,0 +1,22 @@
+{account_holder_name}
+Account No: {account_number}
+CNIC: {cnic}
+Contact: {contact_number}
+
+Date: {current_date}
+
+To: The Branch Manager
+{bank_name}, {branch_name} Branch
+
+Subject: Request for {request_type}
+
+Dear Sir/Madam,
+
+{body_paragraph}
+
+I request you to kindly process this at your earliest convenience.
+All charges, if applicable, may be deducted from my account.
+
+Yours faithfully,
+{account_holder_name}
+Signature: ______________

@@ -1,0 +1,19 @@
+Date: {current_date}
+
+To: {recipient_designation}
+Department of {department}
+{institution_name}
+
+Subject: Application for Leave — {duration}
+
+Respected {recipient_salutation},
+
+{body_paragraph}
+
+Kindly grant me leave for the mentioned period. I shall cover the
+missed coursework at the earliest.
+
+Yours obediently,
+{student_name}
+{program}, Semester {semester}
+Roll No: {roll_number}

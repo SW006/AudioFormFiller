@@ -1,0 +1,23 @@
+{applicant_name}
+{applicant_designation}, {department}
+Employee ID: {employee_id}
+
+Date: {current_date}
+
+To: {recipient_name}
+{recipient_designation}
+{company_name}
+
+Subject: Application for {leave_type} Leave ({duration})
+
+Respected Sir/Madam,
+
+{body_paragraph}
+
+I shall be grateful for your kind approval. I will ensure all pending
+tasks are handed over before my leave begins.
+
+Yours sincerely,
+{applicant_name}
+{applicant_designation}
+Contact: {contact_number}
