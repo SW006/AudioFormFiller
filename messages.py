@@ -17,12 +17,7 @@ def resolve_ui_language(
     speech_language: str | None = None,
     last_detected: str | None = None,
 ) -> UiLang:
-    """
-    Map speech mode to chat UI language.
-
-    - ``ur`` / ``en`` → that language
-    - ``auto`` → last detected transcript language, else English
-    """
+    """Map speech mode to chat UI language (``ur`` or ``en``)."""
     if speech_language in {"ur", "en"}:
         return speech_language  # type: ignore[return-value]
     if last_detected in {"ur", "en"}:
@@ -273,24 +268,8 @@ def msg_fields_updated(lang: UiLang = "en") -> str:
 
 def msg_letter_ready(lang: UiLang = "en") -> str:
     return localize(
-        "آپ کا انگریزی خط تیار ہے۔ Preview کریں، آڈیو سے ترمیم کریں، یا Word/PDF ڈاؤن لوڈ کریں۔",
-        "Your English letter is ready. Preview it, edit by audio, or download Word/PDF.",
-        lang,
-    )
-
-
-def msg_letter_updated(lang: UiLang = "en") -> str:
-    return localize(
-        "اپڈیٹ ہو گیا۔ خط دوبارہ تیار ہے — نیچے دیکھیں، آڈیو سے پھر ترمیم کریں، یا ڈاؤن لوڈ کریں۔",
-        "Updated. Your letter has been regenerated — preview, edit by audio again, or download below.",
-        lang,
-    )
-
-
-def msg_edit_by_audio_hint(lang: UiLang = "en") -> str:
-    return localize(
-        "اگر کچھ غلط ہے تو ریکارڈ دبا کر بولیں — فیلڈز اپڈیٹ ہو کر خط دوبارہ بنے گا۔",
-        "If something is wrong, record a correction — fields update and the letter regenerates.",
+        "آپ کا انگریزی خط تیار ہے۔ Preview کریں یا Word/PDF ڈاؤن لوڈ کریں۔",
+        "Your English letter is ready. Preview it, or download Word/PDF.",
         lang,
     )
 

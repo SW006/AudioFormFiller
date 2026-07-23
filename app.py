@@ -3,7 +3,7 @@ Voice-Based Form Filler (Streamlit UI).
 
 End-to-end GenAI lifecycle:
   Speak → Transcribe (Whisper) → Classify + extract (LLM → JSON) →
-  Clarification loop → Hybrid generate → Preview / voice-edit → PDF & Word
+  Clarification loop → Hybrid generate → Preview → PDF & Word
 
 Assistant replies are text only (no TTS).
 """
@@ -30,10 +30,8 @@ from messages import (
     msg_ask_document_type_again,
     msg_ask_extra,
     msg_detected_form,
-    msg_edit_by_audio_hint,
     msg_fields_updated,
     msg_letter_ready,
-    msg_letter_updated,
     msg_ready_confirm,
     msg_thanks_confirm,
     resolve_ui_language,
@@ -237,8 +235,8 @@ def _process_clarification_reply(text: str) -> None:
         _append_chat("assistant", msg_thanks_confirm(lang))
 
 
-def _process_voice_edit(text: str, *, regenerate: bool) -> None:
-    """Apply freeform spoken corrections on confirm or after generation."""
+def _process_voice_edit(text: str) -> None:
+    """Apply freeform spoken corrections on the confirm step."""
     _append_chat("user", text)
     schema = _schema_from_state()
     if schema is None:
@@ -254,13 +252,8 @@ def _process_voice_edit(text: str, *, regenerate: bool) -> None:
         _ask_for_field(pending)
         return
 
-    lang = _ui_lang()
-    if regenerate:
-        _generate_and_export(schema)
-        _append_chat("assistant", msg_letter_updated(lang))
-    else:
-        st.session_state.step = "confirm"
-        _append_chat("assistant", msg_fields_updated(lang))
+    st.session_state.step = "confirm"
+    _append_chat("assistant", msg_fields_updated(_ui_lang()))
 
 
 def _record_and_transcribe() -> str | None:
@@ -272,7 +265,10 @@ def _record_and_transcribe() -> str | None:
         st.session_state.recording_error = f"Could not stop recording: {exc}"
         return None
 
-    mode = st.session_state.get("speech_language", "auto")
+    mode = st.session_state.get("speech_language", "en")
+    if mode not in {"ur", "en"}:
+        mode = "en"
+        st.session_state.speech_language = "en"
     label = LANGUAGE_LABELS.get(mode, mode)
     with st.spinner(f"Transcribing ({label})…"):
         text, used = transcribe_with_language(str(wav_path), mode)
@@ -287,9 +283,7 @@ def _handle_user_text(text: str) -> None:
     elif step in {"classify", "clarify"}:
         _process_clarification_reply(text)
     elif step == "confirm":
-        _process_voice_edit(text, regenerate=False)
-    elif step == "done":
-        _process_voice_edit(text, regenerate=True)
+        _process_voice_edit(text)
 
 
 # --- Session defaults ---
@@ -306,7 +300,9 @@ _ensure_state("recording_error", "")
 _ensure_state("audio_recorder", None)
 _ensure_state("chat_messages", [])
 _ensure_state("body_sections", {})
-_ensure_state("speech_language", "auto")
+_ensure_state("speech_language", "en")
+if st.session_state.speech_language not in {"ur", "en"}:
+    st.session_state.speech_language = "en"
 _ensure_state("last_detected_language", "")
 
 # --- Sidebar ---
@@ -337,12 +333,12 @@ if not GROQ_API_KEY:
 
 step = st.session_state.step
 stage_labels = {
-    "listen": "Choose Urdu or English (or Auto), then record your request.",
+    "listen": "Choose Urdu or English, then record your request.",
     "classify": "Tell us which document you need.",
     "clarify": "Answer the missing field below.",
-    "confirm": "Review fields, edit by voice, then generate.",
+    "confirm": "Review fields, edit by voice if needed, then generate.",
     "generate": "Building your formal letter…",
-    "done": "Preview your letter, edit by audio if needed, then download Word / PDF.",
+    "done": "Preview your letter, then download Word / PDF.",
 }
 doc_label = (
     DOCUMENT_TYPE_LABELS.get(st.session_state.document_type)
@@ -353,7 +349,7 @@ doc_label = (
 render_step_rail(step)
 render_stage_banner(doc_label, stage_labels.get(step, ""))
 
-can_record = step in {"listen", "classify", "clarify", "confirm", "done"}
+can_record = step in {"listen", "classify", "clarify", "confirm"}
 recorder = _get_recorder()
 
 # --- Main: conversation + mic ---
@@ -382,14 +378,17 @@ with mic_col:
     )
 
     st.markdown('<div class="sidebar-label">Speech language</div>', unsafe_allow_html=True)
-    lang_ur, lang_en, lang_auto = st.columns(3)
+    lang_ur, lang_en = st.columns(2)
     current_lang = st.session_state.speech_language
+    if current_lang not in {"ur", "en"}:
+        current_lang = "en"
+        st.session_state.speech_language = "en"
     if lang_ur.button(
         "اردو",
         use_container_width=True,
         type="primary" if current_lang == "ur" else "secondary",
         disabled=recorder.is_recording(),
-        help="Force Urdu transcription",
+        help="Transcribe as Urdu",
         key="lang_btn_ur",
     ):
         st.session_state.speech_language = "ur"
@@ -399,28 +398,17 @@ with mic_col:
         use_container_width=True,
         type="primary" if current_lang == "en" else "secondary",
         disabled=recorder.is_recording(),
-        help="Force English transcription",
+        help="Transcribe as English",
         key="lang_btn_en",
     ):
         st.session_state.speech_language = "en"
         st.rerun()
-    if lang_auto.button(
-        "Auto",
-        use_container_width=True,
-        type="primary" if current_lang == "auto" else "secondary",
-        disabled=recorder.is_recording(),
-        help="Run Urdu and English separately, keep the better match",
-        key="lang_btn_auto",
-    ):
-        st.session_state.speech_language = "auto"
-        st.rerun()
 
-    mode_hint = {
-        "ur": "Urdu only — best when you speak mostly Urdu.",
-        "en": "English only — best when you speak mostly English.",
-        "auto": "Auto — detects Urdu vs English separately each time.",
-    }.get(current_lang, "")
-    st.caption(mode_hint)
+    st.caption(
+        "Urdu — speak mostly Urdu."
+        if current_lang == "ur"
+        else "English — speak mostly English."
+    )
     if st.session_state.last_detected_language in {"ur", "en"}:
         st.caption(
             f"Last transcript language: "
@@ -554,8 +542,7 @@ if step == "done" and st.session_state.generated_document:
     st.markdown("---")
     st.markdown(
         '<div class="panel-title">Your letter (English)</div>'
-        '<p class="panel-hint">Final document is English only. '
-        "Use Edit by audio below to correct anything, then download.</p>",
+        '<p class="panel-hint">Final document is English only. Preview and download below.</p>',
         unsafe_allow_html=True,
     )
     st.markdown('<div class="letter-sheet">', unsafe_allow_html=True)
@@ -567,61 +554,6 @@ if step == "done" and st.session_state.generated_document:
         label_visibility="collapsed",
     )
     st.markdown("</div>", unsafe_allow_html=True)
-
-    # Explicit voice-edit controls on the final screen
-    st.markdown(
-        '<div class="panel-title">Edit by audio</div>',
-        unsafe_allow_html=True,
-    )
-    st.caption(msg_edit_by_audio_hint(_ui_lang()))
-    edit_start, edit_stop = st.columns(2)
-    if edit_start.button(
-        "Start edit recording",
-        type="primary",
-        use_container_width=True,
-        disabled=recorder.is_recording(),
-        key="done_edit_start",
-    ):
-        try:
-            recorder.start()
-            st.session_state.recording_error = ""
-            st.rerun()
-        except Exception as exc:  # noqa: BLE001
-            st.session_state.recording_error = f"Could not start recording: {exc}"
-
-    if edit_stop.button(
-        "Stop & apply edit",
-        use_container_width=True,
-        disabled=not recorder.is_recording(),
-        key="done_edit_stop",
-    ):
-        text = _record_and_transcribe()
-        if not text:
-            st.warning("No speech detected. Try again and speak clearly.")
-        else:
-            _process_voice_edit(text, regenerate=True)
-            st.rerun()
-
-    if recorder.is_recording() and step == "done":
-        st.markdown(
-            '<div class="recording-live">Recording edit… click Stop &amp; apply when finished.</div>',
-            unsafe_allow_html=True,
-        )
-
-    with st.expander("Or type an edit"):
-        typed_edit = st.text_area(
-            "Correction",
-            key="done_typed_edit",
-            height=90,
-            placeholder="e.g. Change my name to … / duration is 5 days",
-        )
-        if st.button(
-            "Apply typed edit",
-            disabled=not typed_edit.strip(),
-            key="done_typed_edit_btn",
-        ):
-            _process_voice_edit(typed_edit.strip(), regenerate=True)
-            st.rerun()
 
     stem = st.session_state.document_type or "letter"
     dl1, dl2, dl3, dl4 = st.columns([1, 1, 1, 1.1])

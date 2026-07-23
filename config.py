@@ -29,25 +29,33 @@ SAMPLE_RATE = 16000
 CHANNELS = 1
 DEFAULT_RECORD_SECONDS = 5
 # Peak level after normalize (quiet mics otherwise hurt Whisper)
-AUDIO_PEAK_TARGET = 0.90
+AUDIO_PEAK_TARGET = 0.92
+# Also lift quiet speech toward this RMS (helps laptop mics)
+AUDIO_RMS_TARGET = 0.08
 # Drop leading/trailing silence below this fraction of peak RMS
-AUDIO_SILENCE_RMS_RATIO = 0.02
-AUDIO_PAD_MS = 120
+AUDIO_SILENCE_RMS_RATIO = 0.015
+AUDIO_PAD_MS = 180
+# High-pass cutoff (Hz) — removes desk rumble / DC offset
+AUDIO_HIGHPASS_HZ = 80.0
 
 # Groq Whisper STT — multilingual for code-switched Urdu/English
 # Options: whisper-large-v3-turbo (faster/cheaper) | whisper-large-v3 (more accurate)
 WHISPER_MODEL = "whisper-large-v3"
+# Reject a forced-language pass below this score and try the other language
+WHISPER_MIN_ACCEPT_SCORE = -1.35
 # Prompts must match the forced language (Groq/Whisper guidance)
 WHISPER_PROMPT_UR = (
-    "اردو اور انگریزی ملا جلا بول چال۔ "
-    "چھٹی، درخواست، مینیجر، طالب علم، سمسٹر، رول نمبر، شکایت، "
-    "بجلی، لوڈ شیڈنگ، بینک، اکاؤنٹ نمبر، نوکری، تجربہ سرٹیفکیٹ، سی این آئی سی۔"
+    "یہ اردو بول چال ہے، کبھی کبھار انگریزی الفاظ بھی ہیں۔ "
+    "میں درخواست لکھنا چاہتا ہوں۔ چھٹی، مینیجر، طالب علم، سمسٹر، "
+    "رول نمبر، شکایت، بجلی، لوڈ شیڈنگ، بینک، اکاؤنٹ نمبر، "
+    "نوکری، تجربہ سرٹیفکیٹ، سی این آئی سی، تین دن، کل۔"
 )
 WHISPER_PROMPT_EN = (
-    "Pakistani English mixed with Urdu words. "
-    "Leave application, chutti, manager, student, semester, roll number, "
-    "complaint, electricity, loadshedding, bank, account number, "
-    "job application, experience certificate, CNIC."
+    "This is Pakistani spoken English with occasional Urdu words. "
+    "I want to write a leave application. Manager, student, semester, "
+    "roll number, complaint, electricity, loadshedding, bank, "
+    "account number, job application, experience certificate, CNIC, "
+    "three days, tomorrow, chutti."
 )
 WHISPER_INITIAL_PROMPT = WHISPER_PROMPT_EN
 

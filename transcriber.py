@@ -2,7 +2,8 @@
 Step 2: Convert speech to text with Groq Whisper.
 
 Urdu and English are transcribed as separate forced-language passes.
-Auto mode runs both and keeps the higher-confidence result.
+Auto mode runs both, scores them, and uses script cues to pick the better one.
+Low-confidence forced passes fall back to the other language.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from groq import Groq
 from config import (
     GROQ_API_KEY,
     WHISPER_INITIAL_PROMPT,
+    WHISPER_MIN_ACCEPT_SCORE,
     WHISPER_MODEL,
     WHISPER_PROMPT_EN,
     WHISPER_PROMPT_UR,
@@ -28,6 +30,9 @@ LANGUAGE_LABELS: dict[str, str] = {
     "en": "English",
     "auto": "Auto",
 }
+
+_ARABIC_RE = re.compile(r"[\u0600-\u06FF]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
 
 
 def _client() -> Groq:
@@ -53,7 +58,20 @@ def _seg_attr(seg, key: str, default=None):
     return getattr(seg, key, default)
 
 
-def _score_result(transcript: str, segments) -> float:
+def _script_bias(text: str) -> float:
+    """
+    Positive → more Urdu/Arabic script; negative → more Latin.
+    Used to break ties in auto mode.
+    """
+    arabic = len(_ARABIC_RE.findall(text))
+    latin = len(_LATIN_RE.findall(text))
+    total = arabic + latin
+    if total == 0:
+        return 0.0
+    return (arabic - latin) / total
+
+
+def _score_result(transcript: str, segments, language: str | None = None) -> float:
     """Higher is better — logprob minus silence/hallucination penalties."""
     text = (transcript or "").strip()
     if not text:
@@ -77,13 +95,24 @@ def _score_result(transcript: str, segments) -> float:
     avg_no_speech = sum(no_speech) / len(no_speech) if no_speech else 0.5
     avg_ratio = sum(ratios) / len(ratios) if ratios else 1.0
 
-    if avg_no_speech > 0.7:
-        avg_logprob -= 1.5
+    if avg_no_speech > 0.65:
+        avg_logprob -= 1.2 + (avg_no_speech - 0.65)
     if avg_ratio > 2.4:
         avg_logprob -= 1.0
+    if avg_ratio < 0.4 and len(text) > 40:
+        avg_logprob -= 0.4
 
-    length_bonus = min(len(text) / 80.0, 0.25)
-    return avg_logprob - (1.75 * avg_no_speech) + length_bonus
+    length_bonus = min(len(text) / 70.0, 0.3)
+
+    # Reward script that matches the forced language
+    bias = _script_bias(text)
+    script_bonus = 0.0
+    if language == "ur":
+        script_bonus = 0.18 * max(bias, 0.0)
+    elif language == "en":
+        script_bonus = 0.18 * max(-bias, 0.0)
+
+    return avg_logprob - (1.6 * avg_no_speech) + length_bonus + script_bonus
 
 
 def _clean_transcript(text: str) -> str:
@@ -92,6 +121,7 @@ def _clean_transcript(text: str) -> str:
         return ""
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
+    # Drop obvious loop hallucinations
     words = text.split()
     if len(words) >= 12:
         chunk = " ".join(words[:4]).lower()
@@ -102,7 +132,7 @@ def _clean_transcript(text: str) -> str:
         )
         if repeats >= 3 and len(set(w.lower() for w in words)) <= 8:
             return ""
-    return text.strip(" \n\t")
+    return text.strip(" \n\t.,;:")
 
 
 def _transcribe_once(
@@ -111,24 +141,51 @@ def _transcribe_once(
 ) -> tuple[str, float]:
     """One Groq Whisper pass. Returns (transcript, confidence_score)."""
     path = Path(audio_path)
+    audio_bytes = path.read_bytes()
     kwargs: dict = {
         "model": WHISPER_MODEL,
         "prompt": _prompt_for_language(language),
         "response_format": "verbose_json",
         "temperature": 0.0,
+        "timestamp_granularities": ["segment"],
     }
     if language:
         kwargs["language"] = language
 
-    with path.open("rb") as audio_file:
-        result = _client().audio.transcriptions.create(
-            file=(path.name, audio_file.read()),
-            **kwargs,
-        )
+    result = _client().audio.transcriptions.create(
+        file=(path.name, audio_bytes, "audio/wav"),
+        **kwargs,
+    )
 
     transcript = _clean_transcript(getattr(result, "text", None) or "")
     segments = getattr(result, "segments", None) or []
-    return transcript, _score_result(transcript, segments)
+    return transcript, _score_result(transcript, segments, language)
+
+
+def _pick_best(
+    candidates: list[tuple[str, float, str]],
+) -> tuple[str, str]:
+    """Pick best (text, lang) using score + script agreement."""
+    if not candidates:
+        return "", "auto"
+
+    scored: list[tuple[float, str, str]] = []
+    for text, score, lang in candidates:
+        bias = _script_bias(text)
+        adjusted = score
+        if lang == "ur":
+            adjusted += 0.12 * max(bias, 0.0)
+            if bias < -0.55:
+                adjusted -= 0.25  # Latin-heavy under Urdu pass → suspicious
+        elif lang == "en":
+            adjusted += 0.12 * max(-bias, 0.0)
+            if bias > 0.55:
+                adjusted -= 0.25
+        scored.append((adjusted, text, lang))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    _best_adj, best_text, best_lang = scored[0]
+    return best_text, best_lang
 
 
 def transcribe_with_language(
@@ -148,26 +205,29 @@ def transcribe_with_language(
         (empty transcript → language_used still reflects the mode tried).
     """
     if speech_language in {"ur", "en"}:
-        text, _score = _transcribe_once(audio_path, speech_language)
-        return text, speech_language
+        text, score = _transcribe_once(audio_path, speech_language)
+        # Low confidence → try the other language as a safety net
+        if text and score >= WHISPER_MIN_ACCEPT_SCORE:
+            return text, speech_language
 
-    # Detect separately: dedicated Urdu pass vs dedicated English pass
-    ur_text, ur_score = _transcribe_once(audio_path, "ur")
-    en_text, en_score = _transcribe_once(audio_path, "en")
+        other = "en" if speech_language == "ur" else "ur"
+        alt_text, alt_score = _transcribe_once(audio_path, other)
+        if alt_text and alt_score > score + 0.08:
+            return alt_text, other
+        if text:
+            return text, speech_language
+        if alt_text:
+            return alt_text, other
+        return "", speech_language
 
-    if not ur_text and not en_text:
-        return "", "auto"
-    if not en_text:
-        return ur_text, "ur"
-    if not ur_text:
-        return en_text, "en"
+    # Auto: dedicated Urdu pass + dedicated English pass
+    candidates: list[tuple[str, float, str]] = []
+    for lang in ("ur", "en"):
+        text, score = _transcribe_once(audio_path, lang)
+        if text:
+            candidates.append((text, score, lang))
 
-    # Close scores → slight Urdu preference for local code-switching
-    if ur_score >= en_score - 0.12 and len(ur_text) >= len(en_text) * 0.65:
-        return ur_text, "ur"
-    if en_score > ur_score:
-        return en_text, "en"
-    return ur_text, "ur"
+    return _pick_best(candidates)
 
 
 def transcribe(audio_path: str, language: str | None = None) -> str:

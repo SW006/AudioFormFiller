@@ -1,8 +1,8 @@
 """
 Step 1: Record audio from the microphone using sounddevice.
 
-Captures at a high sample rate, then resamples/normalizes/trims to a clean
-16 kHz mono WAV for Whisper.
+Captures at a high sample rate, then cleans/resamples/normalizes to a
+Whisper-ready 16 kHz mono WAV.
 """
 
 from pathlib import Path
@@ -11,12 +11,14 @@ from threading import Lock
 import numpy as np
 import sounddevice as sd
 from scipy.io.wavfile import write as write_wav
-from scipy.signal import resample_poly
+from scipy.signal import butter, filtfilt, resample_poly
 
 from config import (
     AUDIO_DIR,
+    AUDIO_HIGHPASS_HZ,
     AUDIO_PAD_MS,
     AUDIO_PEAK_TARGET,
+    AUDIO_RMS_TARGET,
     AUDIO_SILENCE_RMS_RATIO,
     CAPTURE_SAMPLE_RATE,
     CHANNELS,
@@ -33,7 +35,6 @@ def _to_mono(audio: np.ndarray) -> np.ndarray:
 def _resample_to_whisper(audio: np.ndarray, capture_rate: int) -> np.ndarray:
     if capture_rate == SAMPLE_RATE:
         return audio
-    # Rational resample (e.g. 48000 → 16000 = down by 3)
     from math import gcd
 
     g = gcd(capture_rate, SAMPLE_RATE)
@@ -42,11 +43,48 @@ def _resample_to_whisper(audio: np.ndarray, capture_rate: int) -> np.ndarray:
     return resample_poly(audio, up, down).astype(np.float32)
 
 
+def _highpass(audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
+    """Remove rumble / DC that confuses Whisper on laptop mics."""
+    if audio.size < sample_rate // 5:
+        return audio
+    cutoff = min(AUDIO_HIGHPASS_HZ, sample_rate * 0.45)
+    b, a = butter(2, cutoff / (0.5 * sample_rate), btype="high")
+    try:
+        return filtfilt(b, a, audio).astype(np.float32)
+    except ValueError:
+        return audio
+
+
+def _pre_emphasize(audio: np.ndarray, coef: float = 0.97) -> np.ndarray:
+    """Mild pre-emphasis — improves consonant clarity for STT."""
+    if audio.size < 2:
+        return audio
+    out = np.empty_like(audio)
+    out[0] = audio[0]
+    out[1:] = audio[1:] - coef * audio[:-1]
+    return out
+
+
 def _peak_normalize(audio: np.ndarray, target: float = AUDIO_PEAK_TARGET) -> np.ndarray:
     peak = float(np.max(np.abs(audio))) if audio.size else 0.0
     if peak < 1e-6:
         return audio
     return (audio * (target / peak)).astype(np.float32)
+
+
+def _rms_normalize(audio: np.ndarray, target: float = AUDIO_RMS_TARGET) -> np.ndarray:
+    """Lift quiet speech without clipping peaks too hard."""
+    if audio.size == 0:
+        return audio
+    rms = float(np.sqrt(np.mean(audio * audio) + 1e-12))
+    if rms < 1e-5:
+        return audio
+    gain = min(target / rms, 12.0)  # cap boost for near-silence
+    boosted = audio * gain
+    peak = float(np.max(np.abs(boosted)))
+    if peak > AUDIO_PEAK_TARGET:
+        boosted *= AUDIO_PEAK_TARGET / peak
+    return boosted.astype(np.float32)
 
 
 def _trim_silence(
@@ -85,11 +123,16 @@ def prepare_whisper_audio(
     audio: np.ndarray,
     capture_rate: int = CAPTURE_SAMPLE_RATE,
 ) -> np.ndarray:
-    """Mono → resample 16 kHz → normalize → trim silence → int16."""
+    """Mono → resample → denoise filters → normalize → trim → int16 WAV samples."""
     mono = _to_mono(audio)
     mono = _resample_to_whisper(mono, capture_rate)
+    mono = _highpass(mono)
+    mono = _pre_emphasize(mono)
+    mono = _rms_normalize(mono)
     mono = _peak_normalize(mono)
     mono = _trim_silence(mono)
+    # Soft clip residual peaks
+    mono = np.tanh(mono * 1.15) / np.tanh(1.15)
     clipped = np.clip(mono, -1.0, 1.0)
     return (clipped * 32767.0).astype(np.int16)
 
@@ -118,6 +161,7 @@ class AudioRecorder:
                         channels=CHANNELS,
                         dtype="float32",
                         blocksize=0,
+                        latency="low",
                         callback=self._callback,
                     )
                     self._stream.start()
